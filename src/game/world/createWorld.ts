@@ -1,46 +1,126 @@
 import * as THREE from 'three'
-import MeshGridMaterial, { MeshGridMaterialLine } from '../materials/mesh-grid-material'
+import { createLights } from '../core/createLights'
+import { createLoaders } from '../loaders/createLoaders'
+import { createSplatChannelSolidColorMaterial } from '../materials/createSplatChannelSolidColorMaterial'
+import { applyMaterialToMeshName } from './applyMaterialToMeshName'
+import { type Grass } from './objects/grass/createGrass'
+import { spawnGrassFromSplatMask } from './spawnGrassFromSplatMask'
 
 export type World = {
+    update: (camera: THREE.Camera) => void
     dispose: () => void
 }
 
 export function createWorld(scene: THREE.Scene): World {
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.6)
-    scene.add(ambientLight)
+    const lights = createLights(scene)
 
-    const dirLight = new THREE.DirectionalLight(0xffffff, 0.8)
-    dirLight.position.set(5, 10, 7.5)
-    scene.add(dirLight)
+    const { gltfLoader, textureLoader } = createLoaders()
 
-    const lines: MeshGridMaterialLine[] = [
-        new MeshGridMaterialLine(0x705df2, 1, 0.03, 0.2),
-        new MeshGridMaterialLine(0xffffff, 10, 0.003, 1)
-    ]
+    let terrainRoot: THREE.Object3D | null = null
+    let grass: Grass | null = null
 
-    const uvGridMaterial: MeshGridMaterial = new MeshGridMaterial({
-        color: 0x1b191f,
-        scale: 0.001,
-        antialiased: true,
-        reference: 'uv',
-        lines
+    // Mask texture is still required to know WHERE the R-channel is painted.
+    // This just avoids exporting separate “albedo” textures from Blender.
+    const maskTex = textureLoader.load('/grass-splat.png')
+    maskTex.colorSpace = THREE.NoColorSpace
+    maskTex.wrapS = maskTex.wrapT = THREE.RepeatWrapping
+    // glTF UVs + TextureLoader defaults can cause a vertical mismatch.
+    // Setting flipY=false typically aligns the image to the mesh UVs.
+    maskTex.flipY = false
+
+    // If the mask appears mirrored / on the wrong side, flip UVs here.
+    // Your screenshot describes a 180° mismatch (upside down + opposite side),
+    // so we flip U, and the flipY=false above handles V.
+    const maskFlipU = false
+    const maskFlipV = false
+
+    // Requested solid colors:
+    // - black (mask.r=0) => #3DC841FF
+    // - red   (mask.r=1) => #D6A44EFF
+    const terrainMaterial = createSplatChannelSolidColorMaterial({
+        maskTex,
+        channel: 'r',
+        color0: '#3DC841FF',
+        color1: '#D6A44EFF',
+        flipU: maskFlipU,
+        flipV: maskFlipV,
+        roughness: 1.0,
+        metalness: 0.0,
+        envMapIntensity: 1.0
     })
 
-    const planeGeometry = new THREE.PlaneGeometry(1000, 1000, 10, 10)
-    planeGeometry.rotateX(-Math.PI / 2)
+    void (async () => {
+        try {
+            const gltf = await gltfLoader.loadAsync('/test-game-area-1.glb')
+            terrainRoot = gltf.scene
 
-    const gridMesh = new THREE.Mesh(planeGeometry, uvGridMaterial as unknown as THREE.Material)
-    gridMesh.position.y = 0
-    scene.add(gridMesh)
+            const applied = applyMaterialToMeshName(terrainRoot, 'Plane', terrainMaterial, {
+                receiveShadow: true
+            })
+
+            if (applied === 0) {
+                console.warn('No mesh named "Plane" found in GLB; terrain material not applied')
+            }
+
+            // Spawn instanced grass where the *green* channel is painted.
+            grass?.dispose()
+            grass = await spawnGrassFromSplatMask({
+                scene,
+                terrainRoot,
+                terrainMeshName: 'Plane',
+                maskTex,
+                channel: 'g',
+                threshold: 0.5,
+                flipU: maskFlipU,
+                flipV: maskFlipV,
+                instanceCount: 15000,
+                grassOptions: {
+                    bladeWidth: 0.7,
+                    bladeHeight: 1.0,
+                    enableDevDebugBlade: false
+                }
+            })
+
+            scene.add(terrainRoot)
+        } catch (err) {
+            console.error('Failed to load terrain GLB', err)
+        }
+    })()
+
+    const pillGeometry = new THREE.CapsuleGeometry(0.5, 2, 4, 8)
+    const pillMaterial = new THREE.MeshStandardMaterial({ color: 0xff0000 })
+    const pillMesh = new THREE.Mesh(pillGeometry, pillMaterial)
+    pillMesh.position.set(0, 1, 0)
+    scene.add(pillMesh)
 
     return {
+        update(camera: THREE.Camera) {
+            grass?.update(camera)
+        },
         dispose() {
-            scene.remove(gridMesh)
-            scene.remove(ambientLight)
-            scene.remove(dirLight)
+            // scene.remove(gridMesh)
+            lights.dispose()
 
-            planeGeometry.dispose()
-            ;(gridMesh.material as THREE.Material).dispose()
+            if (terrainRoot) {
+                scene.remove(terrainRoot)
+                terrainRoot.traverse(obj => {
+                    if (obj instanceof THREE.Mesh) obj.geometry?.dispose()
+                })
+                terrainRoot = null
+            }
+
+            if (grass) {
+                grass.dispose()
+                grass = null
+            }
+
+            terrainMaterial.dispose()
+            maskTex.dispose()
+
+            pillMesh.geometry.dispose()
+            ;(pillMesh.material as THREE.Material).dispose()
+            // planeGeometry.dispose()
+            // ;(gridMesh.material as THREE.Material).dispose()
         }
     }
 }
