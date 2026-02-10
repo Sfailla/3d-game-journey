@@ -27,13 +27,14 @@ export type CreateGrassOptions = {
     spacingFactor?: number
     /** When true, creates a wireframe debug blade + vertex indices in dev builds. */
     enableDevDebugBlade?: boolean
-
     /** Optional precomputed per-instance world-space offsets (x,y,z). */
     instanceOffsets?: Float32Array
     /** Optional per-instance scales (length = instanceCount). */
     instanceScales?: Float32Array
     /** Optional per-instance randoms (length = instanceCount). */
     instanceRands?: Float32Array
+    /** Optional wind speed multiplier node for dynamic control. Default = 1.0. */
+    windSpeedNode?: number
 }
 
 function makeTextSprite(text: string, colorValue = '#ffffff') {
@@ -151,10 +152,11 @@ export function createGrass(scene: THREE.Scene, options: CreateGrassOptions = {}
         bladeWidth = 0.7,
         bladeHeight = 1.0,
         spacingFactor = 0.5,
-        enableDevDebugBlade = true,
+        enableDevDebugBlade = false,
         instanceOffsets,
         instanceScales,
-        instanceRands
+        instanceRands,
+        windSpeedNode = 1.0
     } = options
 
     // --- Grass (instanced) ---
@@ -192,7 +194,7 @@ export function createGrass(scene: THREE.Scene, options: CreateGrassOptions = {}
     // Wind sway.
     const topHalfMask = smoothstep(float(0.45), float(1.0), height01)
 
-    const windSpeed = float(1.5)
+    const windSpeed = float(windSpeedNode)
     const windTime = time.mul(windSpeed)
 
     const spatialPhase = instanceOffset.x.mul(float(0.6)).add(instanceOffset.z.mul(float(0.6)))
