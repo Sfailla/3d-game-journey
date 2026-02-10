@@ -13,27 +13,34 @@ export async function createStatsGlOverlay({
 }: {
     renderer?: WebGPURenderer
 } = {}): Promise<StatsGlOverlay> {
-    const mod = await import('stats-gl')
-    const Stats = mod.default
+    const { default: Stats } = await import('stats-gl')
+
+    const devParams =
+        import.meta.env.DEV && typeof window !== 'undefined'
+            ? new URLSearchParams(window.location.search)
+            : null
+
+    // GPU timing in WebGPU requires timestamp queries AND resolving those queries.
+    // In this repo, resolving is gated behind `?gpu=1` in the render loop.
+    const enableGpuTimings = !!devParams?.has('gpu')
 
     const stats = new Stats({
         // Keep this lightweight by default.
-        // Turn on GPU once you're happy with baseline perf.
         trackFPS: true,
-        trackGPU: true,
+        trackGPU: enableGpuTimings,
         trackHz: false,
         trackCPT: false,
         minimal: false,
         horizontal: true
-    })
+    }) as any
 
     let initPatchedRenderer = false
 
     // If a three renderer is provided, stats-gl can patch it.
     // This lets stats-gl wrap render calls without us calling begin()/end().
-    if (renderer && typeof (stats as any).init === 'function') {
+    if (renderer && typeof stats.init === 'function') {
         try {
-            ;(stats as any).init(renderer)
+            stats.init(renderer)
             initPatchedRenderer = true
         } catch (err) {
             // Non-fatal: we'll still show the FPS/CPU panels.
@@ -43,7 +50,7 @@ export async function createStatsGlOverlay({
 
     // Helpful hint: GPU timings require WebGL timer queries or WebGPU timestamp-query.
     // Having a physical GPU is not enough; the browser must expose timing queries.
-    if (renderer) {
+    if (renderer && enableGpuTimings) {
         const device =
             (renderer as any)?.backend?.device ??
             (renderer as any)?.getContext?.()?.device ??
@@ -59,7 +66,7 @@ export async function createStatsGlOverlay({
         }
     }
 
-    const dom = (stats as any).dom as HTMLElement
+    const dom = stats.dom as HTMLElement
     dom.style.position = 'fixed'
     dom.style.left = '0'
     dom.style.top = '0'
@@ -71,17 +78,15 @@ export async function createStatsGlOverlay({
     return {
         dom,
         begin() {
-            // If stats-gl patched the renderer via init(renderer), it wraps render calls internally.
-            // Calling begin/end in that case can double-wrap and break GPU readings.
             if (initPatchedRenderer) return
-            ;(stats as any).begin?.()
+            stats.begin?.()
         },
         end() {
             if (initPatchedRenderer) return
-            ;(stats as any).end?.()
+            stats.end?.()
         },
         update() {
-            ;(stats as any).update()
+            stats.update()
         },
         destroy() {
             dom.remove()
