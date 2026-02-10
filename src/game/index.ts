@@ -55,7 +55,6 @@ export class Game {
 
     async init() {
         if (this.initialized) return
-
         // Load all registered assets before creating the world.
         // This is the "ready boundary" so nothing tries to use assets early.
         await this.assets.load(manifest)
@@ -145,20 +144,30 @@ export class Game {
         const rendererAny = this.renderer as any
         const renderResult = rendererAny.render(this.scene, this.camera)
 
-        // stats-gl enables WebGPU timestamp queries when GPU tracking is on.
-        // We must resolve them periodically, otherwise the internal query pool overflows.
-        const resolveTimestampsAsync = rendererAny.resolveTimestampsAsync as
-            | ((type: unknown) => Promise<void>)
-            | undefined
+        // WebGPU timestamp queries can significantly impact perf.
+        // Only resolve timestamps when explicitly enabled.
+        // Use: http://localhost:5173/?gpu=1
+        const enableGpuTimings =
+            import.meta.env.DEV &&
+            typeof window !== 'undefined' &&
+            new URLSearchParams(window.location.search).has('gpu')
 
-        if (typeof resolveTimestampsAsync === 'function') {
-            const resolve = () =>
-                resolveTimestampsAsync.call(rendererAny, (THREE as any).TimestampQuery?.RENDER)
+        if (enableGpuTimings) {
+            // stats-gl enables WebGPU timestamp queries when GPU tracking is on.
+            // We must resolve them periodically, otherwise the internal query pool overflows.
+            const resolveTimestampsAsync = rendererAny.resolveTimestampsAsync as
+                | ((type: unknown) => Promise<void>)
+                | undefined
 
-            if (renderResult && typeof (renderResult as Promise<void>).then === 'function') {
-                void (renderResult as Promise<void>).then(resolve)
-            } else {
-                void resolve()
+            if (typeof resolveTimestampsAsync === 'function') {
+                const resolve = () =>
+                    resolveTimestampsAsync.call(rendererAny, (THREE as any).TimestampQuery?.RENDER)
+
+                if (renderResult && typeof (renderResult as Promise<void>).then === 'function') {
+                    void (renderResult as Promise<void>).then(resolve)
+                } else {
+                    void resolve()
+                }
             }
         }
 
