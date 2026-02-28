@@ -149,8 +149,8 @@ function collapseTopVerticesToSinglePoint(
 export function createGrass(scene: THREE.Scene, options: CreateGrassOptions = {}): Grass {
     const {
         instanceCount = 10000,
-        bladeWidth = 0.7,
-        bladeHeight = 1.0,
+        bladeWidth = 0.5,
+        bladeHeight = 0.7,
         spacingFactor = 0.5,
         enableDevDebugBlade = false,
         instanceOffsets,
@@ -181,9 +181,9 @@ export function createGrass(scene: THREE.Scene, options: CreateGrassOptions = {}
     // Stable 0..1 height along blade.
     const height01 = positionGeometry.y.div(float(bladeHeight))
 
-    // Fragment color.
+    // Fragment color
     const baseT = height01.mul(height01)
-    const baseColor = mix(color('#1b7d3c'), color('#5be06c'), baseT)
+    const baseColor = mix(color('#03974d'), color('#12e82f'), baseT)
 
     const tipT = smoothstep(float(0.78), float(1.0), height01)
     const withTipHighlight = mix(baseColor, color('#a6ff7b'), tipT.mul(float(0.35)))
