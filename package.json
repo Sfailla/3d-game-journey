@@ -5,7 +5,7 @@
     "description": "",
     "main": "index.js",
     "scripts": {
-        "dev": "vite",
+        "start:ui": "vite",
         "build": "tsc && vite build",
         "preview": "vite preview",
         "format:glsl": "prettier --write \"src/**/*.glsl\" \"src/**/*.frag.glsl\" \"src/**/*.vert.glsl\"",
