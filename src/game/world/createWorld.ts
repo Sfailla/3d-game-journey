@@ -4,6 +4,7 @@ import { createLoaders } from '../loaders/createLoaders'
 import { createSplatChannelSolidColorMaterial } from '../materials/createSplatChannelSolidColorMaterial'
 import { applyMaterialToMeshName } from './applyMaterialToMeshName'
 import { type Grass } from './objects/grass/createGrass'
+import { type PineTrees, createPineTrees } from './objects/trees/createPineTrees'
 import { spawnGrassFromSplatMask } from './spawnGrassFromSplatMask'
 
 export type World = {
@@ -18,6 +19,33 @@ export function createWorld(scene: THREE.Scene): World {
 
     let terrainRoot: THREE.Object3D | null = null
     let grass: Grass | null = null
+    let pineTrees: PineTrees | null = null
+
+    let disposed = false
+
+    const disposeMaterial = (mat: THREE.Material) => {
+        // Dispose any textures the material owns.
+        const matRecord = mat as unknown as Record<string, unknown>
+        for (const value of Object.values(matRecord)) {
+            if (value instanceof THREE.Texture) value.dispose()
+        }
+        mat.dispose()
+    }
+
+    const devParams =
+        import.meta.env.DEV && typeof window !== 'undefined'
+            ? new URLSearchParams(window.location.search)
+            : null
+
+    const enableGrass = !devParams?.has('nograss')
+    const enableTrees = !devParams?.has('notrees')
+
+    const grassCountParam = devParams?.get('grass')
+    const grassCountOverride = grassCountParam ? Number(grassCountParam) : null
+    const grassInstanceCount =
+        grassCountOverride && Number.isFinite(grassCountOverride) && grassCountOverride >= 0
+            ? Math.floor(grassCountOverride)
+            : 15000
 
     // Mask texture is still required to know WHERE the R-channel is painted.
     // This just avoids exporting separate “albedo” textures from Blender.
@@ -52,6 +80,17 @@ export function createWorld(scene: THREE.Scene): World {
     void (async () => {
         try {
             const gltf = await gltfLoader.loadAsync('/test-game-area-1.glb')
+            if (disposed) {
+                // World was destroyed before load completed.
+                gltf.scene.traverse(obj => {
+                    if (!(obj instanceof THREE.Mesh)) return
+                    obj.geometry?.dispose()
+                    const mat = obj.material
+                    if (Array.isArray(mat)) mat.forEach(m => disposeMaterial(m))
+                    else if (mat) disposeMaterial(mat)
+                })
+                return
+            }
             terrainRoot = gltf.scene
 
             const applied = applyMaterialToMeshName(terrainRoot, 'Plane', terrainMaterial, {
@@ -63,23 +102,28 @@ export function createWorld(scene: THREE.Scene): World {
             }
 
             // Spawn instanced grass where the *green* channel is painted.
-            grass?.dispose()
-            grass = await spawnGrassFromSplatMask({
-                scene,
-                terrainRoot,
-                terrainMeshName: 'Plane',
-                maskTex,
-                channel: 'g',
-                threshold: 0.5,
-                flipU: maskFlipU,
-                flipV: maskFlipV,
-                instanceCount: 15000,
-                grassOptions: {
-                    bladeWidth: 0.7,
-                    bladeHeight: 1.0,
-                    enableDevDebugBlade: false
-                }
-            })
+            if (enableGrass && grassInstanceCount > 0) {
+                grass?.dispose()
+                grass = await spawnGrassFromSplatMask({
+                    scene,
+                    terrainRoot,
+                    terrainMeshName: 'Plane',
+                    maskTex,
+                    channel: 'g',
+                    threshold: 0.5,
+                    flipU: maskFlipU,
+                    flipV: maskFlipV,
+                    instanceCount: grassInstanceCount,
+                    grassOptions: {
+                        bladeWidth: 0.7,
+                        bladeHeight: 0.5,
+                        enableDevDebugBlade: false
+                    }
+                })
+            } else {
+                grass?.dispose()
+                grass = null
+            }
 
             scene.add(terrainRoot)
         } catch (err) {
@@ -93,12 +137,16 @@ export function createWorld(scene: THREE.Scene): World {
     pillMesh.position.set(0, 1, 0)
     scene.add(pillMesh)
 
+    if (enableTrees) {
+        pineTrees = createPineTrees({ scene, gltfLoader })
+    }
+
     return {
         update(camera: THREE.Camera) {
             grass?.update(camera)
         },
         dispose() {
-            // scene.remove(gridMesh)
+            disposed = true
             lights.dispose()
 
             if (terrainRoot) {
@@ -113,6 +161,9 @@ export function createWorld(scene: THREE.Scene): World {
                 grass.dispose()
                 grass = null
             }
+
+            pineTrees?.dispose()
+            pineTrees = null
 
             terrainMaterial.dispose()
             maskTex.dispose()
