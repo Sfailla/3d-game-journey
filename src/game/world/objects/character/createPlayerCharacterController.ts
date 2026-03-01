@@ -37,8 +37,11 @@ export function createPlayerCharacterController(
 
             // Map input to world-space XZ using camera yaw.
             camera.getWorldDirection(forward)
+
             forward.y = 0
+
             const fLenSq = forward.lengthSq()
+
             if (fLenSq < 1e-8) {
                 forward.set(0, 0, -1)
             } else {
