@@ -3,12 +3,18 @@ import { createLights } from '../core/createLights'
 import { createLoaders } from '../loaders/createLoaders'
 import { createSplatChannelSolidColorMaterial } from '../materials/createSplatChannelSolidColorMaterial'
 import { applyMaterialToMeshName } from './applyMaterialToMeshName'
+import { type Character, createCharacter } from './objects/character/createCharacter'
+import {
+    type PlayerCharacterController,
+    createPlayerCharacterController
+} from './objects/character/createPlayerCharacterController'
 import { type Grass } from './objects/grass/createGrass'
 import { type PineTrees, createPineTrees } from './objects/trees/createPineTrees'
 import { spawnGrassFromSplatMask } from './spawnGrassFromSplatMask'
 
 export type World = {
-    update: (camera: THREE.Camera) => void
+    update: (camera: THREE.Camera, deltaSeconds: number) => void
+    getCameraFollowTarget: () => THREE.Object3D | null
     dispose: () => void
 }
 
@@ -20,6 +26,8 @@ export function createWorld(scene: THREE.Scene): World {
     let terrainRoot: THREE.Object3D | null = null
     let grass: Grass | null = null
     let pineTrees: PineTrees | null = null
+    let character: Character | null = null
+    let playerController: PlayerCharacterController | null = null
 
     let disposed = false
 
@@ -93,6 +101,9 @@ export function createWorld(scene: THREE.Scene): World {
             }
             terrainRoot = gltf.scene
 
+            // Character height sampling uses the terrain mesh once it's available.
+            character?.setGroundRaycastRoot(terrainRoot, { groundMeshName: 'Plane' })
+
             const applied = applyMaterialToMeshName(terrainRoot, 'Plane', terrainMaterial, {
                 receiveShadow: true
             })
@@ -135,15 +146,35 @@ export function createWorld(scene: THREE.Scene): World {
     const pillMaterial = new THREE.MeshStandardMaterial({ color: 0xff0000 })
     const pillMesh = new THREE.Mesh(pillGeometry, pillMaterial)
     pillMesh.position.set(0, 1, 0)
-    scene.add(pillMesh)
+    // scene.add(pillMesh)
 
     if (enableTrees) {
         pineTrees = createPineTrees({ scene, gltfLoader })
     }
 
+    character = createCharacter({
+        scene,
+        gltfLoader,
+        url: '/game-char-model.glb',
+        idleClipName: 'IDLE',
+        walkingClipName: 'WALKING'
+    })
+
+    playerController = createPlayerCharacterController({ character })
+
+    // If terrain already loaded (e.g. hot reload), hook it immediately.
+    if (terrainRoot) {
+        character.setGroundRaycastRoot(terrainRoot, { groundMeshName: 'Plane' })
+    }
+
     return {
-        update(camera: THREE.Camera) {
+        update(camera: THREE.Camera, deltaSeconds: number) {
             grass?.update(camera)
+            playerController?.update(camera)
+            character?.update(deltaSeconds)
+        },
+        getCameraFollowTarget() {
+            return character?.getObject3D() ?? null
         },
         dispose() {
             disposed = true
@@ -164,6 +195,12 @@ export function createWorld(scene: THREE.Scene): World {
 
             pineTrees?.dispose()
             pineTrees = null
+
+            playerController?.dispose()
+            playerController = null
+
+            character?.dispose()
+            character = null
 
             terrainMaterial.dispose()
             maskTex.dispose()
