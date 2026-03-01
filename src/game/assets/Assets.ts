@@ -120,8 +120,41 @@ export class Assets {
     }
 
     dispose() {
-        for (const texture of this.textures.values()) texture.dispose()
+        // Dispose textures explicitly loaded via `TextureLoader`.
+        // Track them so we don't attempt to dispose the same texture again
+        // when scanning GLTF materials.
+        const disposedTextures = new Set<THREE.Texture>()
+        for (const texture of this.textures.values()) {
+            if (disposedTextures.has(texture)) continue
+            disposedTextures.add(texture)
+            texture.dispose()
+        }
         this.textures.clear()
+
+        // Dispose GLTF GPU resources (geometries/materials/textures referenced by materials).
+        const disposeMaterial = (material: THREE.Material) => {
+            const record = material as unknown as Record<string, unknown>
+            for (const value of Object.values(record)) {
+                if (value instanceof THREE.Texture && !disposedTextures.has(value)) {
+                    disposedTextures.add(value)
+                    value.dispose()
+                }
+            }
+            material.dispose()
+        }
+
+        for (const gltf of this.gltfs.values()) {
+            gltf.scene.traverse(obj => {
+                if (!(obj instanceof THREE.Mesh)) return
+
+                obj.geometry?.dispose()
+
+                const mat = obj.material
+                if (!mat) return
+                if (Array.isArray(mat)) mat.forEach(disposeMaterial)
+                else disposeMaterial(mat)
+            })
+        }
 
         this.gltfs.clear()
 

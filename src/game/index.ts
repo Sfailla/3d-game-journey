@@ -88,7 +88,7 @@ export class Game {
         // This is the "ready boundary" so nothing tries to use assets early.
         await this.assets.load(manifest)
 
-        this.world = createWorld(this.scene)
+        this.world = createWorld(this.scene, this.assets)
 
         this.renderer = await createRenderer({ canvas: this.canvas, sizes: this.sizes })
 

@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import type { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 
 export type PineTrees = {
     dispose: () => void
@@ -7,43 +7,18 @@ export type PineTrees = {
 
 type CreatePineTreesParams = {
     scene: THREE.Scene
-    gltfLoader: GLTFLoader
-    prototypeUrl?: string
-    layoutUrl?: string
+    prototypeGltf: GLTF
+    layoutGltf: GLTF
     emptyPrefix?: string
     castShadow?: boolean
     receiveShadow?: boolean
 }
 
-function disposeMaterial(material: THREE.Material) {
-    const materialRecord = material as unknown as Record<string, unknown>
-    for (const value of Object.values(materialRecord)) {
-        if (value instanceof THREE.Texture) value.dispose()
-    }
-
-    material.dispose()
-}
-
-function disposeSceneMaterialsAndGeometries(root: THREE.Object3D) {
-    root.traverse(obj => {
-        if (!(obj instanceof THREE.Mesh)) return
-
-        obj.geometry?.dispose()
-
-        const mat = obj.material
-        if (!mat) return
-
-        if (Array.isArray(mat)) mat.forEach(disposeMaterial)
-        else disposeMaterial(mat)
-    })
-}
-
 export function createPineTrees(params: CreatePineTreesParams): PineTrees {
     const {
         scene,
-        gltfLoader,
-        prototypeUrl = '/PINE_TREE.glb',
-        layoutUrl = '/trees_layout.glb',
+        prototypeGltf,
+        layoutGltf,
         emptyPrefix = 'PINE_TREE',
         castShadow = true,
         receiveShadow = false
@@ -54,80 +29,59 @@ export function createPineTrees(params: CreatePineTreesParams): PineTrees {
 
     const disposeInstanced = (mesh: THREE.InstancedMesh) => {
         mesh.removeFromParent()
+        // Geometry is cloned per-instanced-mesh so we can safely dispose it.
         mesh.geometry.dispose()
-
-        const mat = mesh.material
-        if (Array.isArray(mat)) mat.forEach(disposeMaterial)
-        else disposeMaterial(mat)
     }
 
-    void (async () => {
-        try {
-            const pineGltf = await gltfLoader.loadAsync(prototypeUrl)
-            if (disposed) {
-                disposeSceneMaterialsAndGeometries(pineGltf.scene)
-                return
-            }
+    try {
+        let pineMesh: THREE.Mesh | null = null
+        prototypeGltf.scene.traverse(object => {
+            if (pineMesh) return
+            if (!(object instanceof THREE.Mesh)) return
+            pineMesh = object
+        })
 
-            let pineMesh: THREE.Mesh | null = null
-            pineGltf.scene.traverse(object => {
-                if (pineMesh) return
-                if (!(object instanceof THREE.Mesh)) return
-                pineMesh = object
+        if (!pineMesh) throw new Error('No mesh found in pine prototype GLTF')
+
+        const pineMaterial = Array.isArray(pineMesh.material)
+            ? pineMesh.material[0]
+            : pineMesh.material
+        if (!pineMaterial) throw new Error('No material found on pine prototype mesh')
+
+        layoutGltf.scene.updateMatrixWorld(true)
+
+        const placements: THREE.Matrix4[] = []
+        layoutGltf.scene.traverse(node => {
+            if (!node.name.startsWith(emptyPrefix)) return
+            if (node instanceof THREE.Mesh) return
+            placements.push(node.matrixWorld.clone())
+        })
+
+        if (import.meta.env.DEV) {
+            console.log('[pine] placements', placements.length)
+
+            const pos = pineMesh.geometry.getAttribute('position') as THREE.BufferAttribute | null
+            const index = pineMesh.geometry.getIndex()
+            const verts = pos?.count ?? 0
+            const tris = index ? index.count / 3 : verts / 3
+            console.log('[pine] geometry', { verts, tris })
+            console.log('[pine] material', {
+                type: pineMaterial.type,
+                transparent: pineMaterial.transparent,
+                side: pineMaterial.side
             })
+        }
 
-            if (!pineMesh) throw new Error(`No mesh found in ${prototypeUrl}`)
-
-            const pineMaterial = Array.isArray(pineMesh.material)
-                ? pineMesh.material[0]
-                : pineMesh.material
-            if (!pineMaterial) throw new Error('No material found on pine prototype mesh')
-
-            const layoutGltf = await gltfLoader.loadAsync(layoutUrl)
-            if (disposed) {
-                disposeSceneMaterialsAndGeometries(pineGltf.scene)
-                disposeSceneMaterialsAndGeometries(layoutGltf.scene)
-                return
-            }
-
-            layoutGltf.scene.updateMatrixWorld(true)
-
-            const placements: THREE.Matrix4[] = []
-            layoutGltf.scene.traverse(node => {
-                if (!node.name.startsWith(emptyPrefix)) return
-                if (node instanceof THREE.Mesh) return
-                placements.push(node.matrixWorld.clone())
-            })
-
-            // Layout is only used to harvest transforms.
-            disposeSceneMaterialsAndGeometries(layoutGltf.scene)
-
-            if (import.meta.env.DEV) {
-                console.log('[pine] placements', placements.length)
-
-                const pos = pineMesh.geometry.getAttribute(
-                    'position'
-                ) as THREE.BufferAttribute | null
-                const index = pineMesh.geometry.getIndex()
-                const verts = pos?.count ?? 0
-                const tris = index ? index.count / 3 : verts / 3
-                console.log('[pine] geometry', { verts, tris })
-                console.log('[pine] material', {
-                    type: pineMaterial.type,
-                    transparent: pineMaterial.transparent,
-                    side: pineMaterial.side
-                })
-            }
-
-            if (placements.length === 0) {
-                console.warn(
-                    `No '${emptyPrefix}.*' empties found in ${layoutUrl}; skipping instanced pine trees.`
-                )
-                return
-            }
+        if (placements.length === 0) {
+            console.warn(
+                `No '${emptyPrefix}.*' empties found in pine layout GLTF; skipping instanced pine trees.`
+            )
+        } else {
+            // Clone geometry so per-instanced attributes (instanceMatrix) are not shared.
+            const instancedGeometry = pineMesh.geometry.clone()
 
             const nextInstanced = new THREE.InstancedMesh(
-                pineMesh.geometry,
+                instancedGeometry,
                 pineMaterial,
                 placements.length
             )
@@ -141,19 +95,17 @@ export function createPineTrees(params: CreatePineTreesParams): PineTrees {
             nextInstanced.castShadow = castShadow
             nextInstanced.receiveShadow = receiveShadow
 
-            if (disposed) {
+            if (!disposed) {
+                if (instanced) disposeInstanced(instanced)
+                instanced = nextInstanced
+                scene.add(instanced)
+            } else {
                 disposeInstanced(nextInstanced)
-                return
             }
-
-            if (instanced) disposeInstanced(instanced)
-
-            instanced = nextInstanced
-            scene.add(instanced)
-        } catch (err) {
-            console.error('Failed to spawn pine trees', err)
         }
-    })()
+    } catch (err) {
+        console.error('Failed to spawn pine trees', err)
+    }
 
     return {
         dispose() {

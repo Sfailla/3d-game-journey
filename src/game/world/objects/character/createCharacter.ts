@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { AnimationClip, AnimationMixer } from 'three'
-import type { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js'
 
 export type Character = {
     getObject3D: () => THREE.Object3D | null
@@ -15,8 +16,7 @@ export type Character = {
 
 type CreateCharacterParams = {
     scene: THREE.Scene
-    gltfLoader: GLTFLoader
-    url?: string
+    gltf: GLTF
     idleClipName?: string
     walkingClipName?: string
     runningClipName?: string
@@ -31,29 +31,6 @@ type CreateCharacterParams = {
     idleSecondsMax?: number
 }
 
-function disposeMaterial(material: THREE.Material) {
-    const materialRecord = material as unknown as Record<string, unknown>
-    for (const value of Object.values(materialRecord)) {
-        if (value instanceof THREE.Texture) value.dispose()
-    }
-
-    material.dispose()
-}
-
-function disposeObject3D(root: THREE.Object3D) {
-    root.traverse(obj => {
-        if (!(obj instanceof THREE.Mesh)) return
-
-        obj.geometry?.dispose()
-
-        const mat = obj.material
-        if (!mat) return
-
-        if (Array.isArray(mat)) mat.forEach(disposeMaterial)
-        else disposeMaterial(mat)
-    })
-}
-
 function collectMeshesFrom(root: THREE.Object3D, meshes: THREE.Mesh[]) {
     root.traverse(obj => {
         if (obj instanceof THREE.Mesh) meshes.push(obj)
@@ -63,8 +40,7 @@ function collectMeshesFrom(root: THREE.Object3D, meshes: THREE.Mesh[]) {
 export function createCharacter(params: CreateCharacterParams): Character {
     const {
         scene,
-        gltfLoader,
-        url = '/game-char-model.glb',
+        gltf,
         idleClipName = 'IDLE',
         walkingClipName = 'WALKING',
         runningClipName = 'RUNNING',
@@ -78,8 +54,6 @@ export function createCharacter(params: CreateCharacterParams): Character {
         idleSecondsMin = 0.35,
         idleSecondsMax = 1.5
     } = params
-
-    let disposed = false
 
     let root: THREE.Object3D | null = null
     let mixer: AnimationMixer | null = null
@@ -178,66 +152,59 @@ export function createCharacter(params: CreateCharacterParams): Character {
         })
     }
 
-    void (async () => {
-        try {
-            const gltf = await gltfLoader.loadAsync(url)
-            if (disposed) {
-                disposeObject3D(gltf.scene)
-                return
-            }
+    try {
+        // Use SkeletonUtils so SkinnedMesh rigs clone correctly.
+        root = cloneSkeleton(gltf.scene)
+        root.name = 'GAME_CHARACTER'
+        root.position.copy(spawnPosition)
 
-            root = gltf.scene
-            root.name = 'GAME_CHARACTER'
-            root.position.copy(spawnPosition)
+        applyCharacterShadows(root)
 
-            applyCharacterShadows(root)
+        mixer = new AnimationMixer(root)
 
-            mixer = new AnimationMixer(root)
+        const idleClip =
+            AnimationClip.findByName(gltf.animations, idleClipName) ?? gltf.animations[0]
+        const walkClip =
+            AnimationClip.findByName(gltf.animations, walkingClipName) ?? gltf.animations[1]
+        const runClip =
+            AnimationClip.findByName(gltf.animations, runningClipName) ?? gltf.animations[2]
+        const jumpClip = AnimationClip.findByName(gltf.animations, jumpingClipName) ?? null
 
-            const idleClip =
-                AnimationClip.findByName(gltf.animations, idleClipName) ?? gltf.animations[0]
-            const walkClip =
-                AnimationClip.findByName(gltf.animations, walkingClipName) ?? gltf.animations[1]
-            const runClip =
-                AnimationClip.findByName(gltf.animations, runningClipName) ?? gltf.animations[2]
-            const jumpClip = AnimationClip.findByName(gltf.animations, jumpingClipName) ?? null
-
-            if (!idleClip) {
-                throw new Error(`Character is missing an '${idleClipName}' animation clip`)
-            }
-            if (!walkClip) {
-                throw new Error(`Character is missing a '${walkingClipName}' animation clip`)
-            }
-            if (!runClip) {
-                console.warn(
-                    `Character is missing a '${runningClipName}' animation clip; running will fall back to walking.`
-                )
-            }
-
-            idleAction = mixer.clipAction(idleClip)
-            walkAction = mixer.clipAction(walkClip)
-            runAction = runClip ? mixer.clipAction(runClip) : null
-
-            if (!jumpClip) {
-                console.warn(
-                    `Character is missing a '${jumpingClipName}' animation clip; Space jump will be ignored.`
-                )
-                jumpAction = null
-            } else {
-                jumpAction = mixer.clipAction(jumpClip)
-                jumpAction.setLoop(THREE.LoopOnce, 1)
-                jumpAction.clampWhenFinished = true
-            }
-
-            setAction(idleAction)
-            wanderMode = 'idle'
-            idleTimer = sampleIdleSeconds()
-
-            scene.add(root)
-        } catch (err) {
-            console.error('Failed to load character GLB', err)
+        if (!idleClip) {
+            throw new Error(`Character is missing an '${idleClipName}' animation clip`)
         }
-    })()
+        if (!walkClip) {
+            throw new Error(`Character is missing a '${walkingClipName}' animation clip`)
+        }
+        if (!runClip) {
+            console.warn(
+                `Character is missing a '${runningClipName}' animation clip; running will fall back to walking.`
+            )
+        }
+
+        idleAction = mixer.clipAction(idleClip)
+        walkAction = mixer.clipAction(walkClip)
+        runAction = runClip ? mixer.clipAction(runClip) : null
+
+        if (!jumpClip) {
+            console.warn(
+                `Character is missing a '${jumpingClipName}' animation clip; Space jump will be ignored.`
+            )
+            jumpAction = null
+        } else {
+            jumpAction = mixer.clipAction(jumpClip)
+            jumpAction.setLoop(THREE.LoopOnce, 1)
+            jumpAction.clampWhenFinished = true
+        }
+
+        setAction(idleAction)
+        wanderMode = 'idle'
+        idleTimer = sampleIdleSeconds()
+
+        scene.add(root)
+    } catch (err) {
+        console.error('Failed to init character from cached GLTF', err)
+    }
 
     const recomputeBoundsFromGroundMeshes = () => {
         if (groundMeshes.length === 0) {
@@ -410,8 +377,6 @@ export function createCharacter(params: CreateCharacterParams): Character {
         },
 
         dispose() {
-            disposed = true
-
             if (root) {
                 root.removeFromParent()
             }
@@ -422,7 +387,6 @@ export function createCharacter(params: CreateCharacterParams): Character {
             }
 
             if (root) {
-                disposeObject3D(root)
                 root = null
             }
 

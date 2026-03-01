@@ -7,8 +7,13 @@ import type { AssetManifest } from './types'
  * and reference them here with URLs like `/assets/levels/level-01.glb`.
  */
 export const manifest: AssetManifest = {
-    textures: [],
-    gltfs: [],
+    textures: [{ id: 'grass-splat', url: '/grass-splat.png' }],
+    gltfs: [
+        { id: 'terrain', url: '/test-game-area-1.glb' },
+        { id: 'character', url: '/game-char-model.glb' },
+        { id: 'pine-prototype', url: '/PINE_TREE.glb' },
+        { id: 'pine-layout', url: '/trees_layout.glb' }
+    ],
     audio: []
 
     // Example:
